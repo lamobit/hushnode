@@ -186,6 +186,7 @@ overrides:
   ws@8: 8.21.0
 
 patchedDependencies:
+  '@libp2p/peer-store@11.2.7': bd8ddeef4c2c47f22cbab7bd93450efb7a88a7dc8d295280a524f95a8160ba4c
   '@railgun-community/engine@9.9.1': 7ec4cf6be8dd61bafd2019b7313ca886eaf18f703b95611c42bb19106e7ae105
   swarm-js@0.1.42: 1dc180d0e243f4bbd57dbb4d4cf84d4cead6dcb7e3f0df9c60713e8cf69b7b29
 
@@ -4938,7 +4939,7 @@ snapshots:
       uint8arraylist: 2.4.9
       uint8arrays: 5.1.1
 
-  '@libp2p/peer-store@11.2.7':
+  '@libp2p/peer-store@11.2.7(patch_hash=bd8ddeef4c2c47f22cbab7bd93450efb7a88a7dc8d295280a524f95a8160ba4c)':
     dependencies:
       '@libp2p/crypto': 5.1.22
       '@libp2p/interface': 2.11.0
@@ -7277,7 +7278,7 @@ snapshots:
       '@libp2p/multistream-select': 6.0.29
       '@libp2p/peer-collections': 6.0.35
       '@libp2p/peer-id': 5.1.9
-      '@libp2p/peer-store': 11.2.7
+      '@libp2p/peer-store': 11.2.7(patch_hash=bd8ddeef4c2c47f22cbab7bd93450efb7a88a7dc8d295280a524f95a8160ba4c)
       '@libp2p/utils': 6.7.2
       '@multiformats/dns': 1.0.15
       '@multiformats/multiaddr': 12.5.1

@@ -146,6 +146,14 @@
   is capped at 256 KiB, and PPOI, peer, fee signer, and blacklist entries each
   have their own count and length limits; oversized or malformed fields are
   dropped, and a failed read falls back to built-in nodes and fee signers.
+- Waku's pinned libp2p 2.x stack uses `@libp2p/peer-store@11.2.7`. HushNode
+  backports the upstream fix for `GHSA-vrf4-mx87-p53w` in
+  `patches/@libp2p__peer-store@11.2.7.patch`: a PeerRecord is accepted only
+  when the signing key matches the peer ID inside the record. The patch is
+  applied through pnpm's `patchedDependencies`, and the lockfile includes its
+  hash. `pnpm audit` still sees version 11.2.7, so only this advisory is
+  explicitly ignored in `pnpm-workspace.yaml`. Remove both the patch and the
+  ignore entry when Waku upgrades to `@libp2p/peer-store >=12.0.24`.
 - Blockscout and price-service requests do not follow redirects automatically,
   preventing an upstream redirect to an internal address.
 - A Blockscout page response is capped at 8 MiB and a price response at 1 MiB;

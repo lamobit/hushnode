@@ -1,0 +1,32 @@
+diff --git a/dist/src/index.js b/dist/src/index.js
+index c955703234612d8d6c2da1f255a9b245fb2227c1..c6f9eaf741b9d8cc6514d813293a98d1e4c3f28d 100644
+--- a/dist/src/index.js
++++ b/dist/src/index.js
+@@ -109,6 +109,10 @@ class PersistentPeerStore {
+             return false;
+         }
+         const peerRecord = PeerRecord.createFromProtobuf(envelope.payload);
++        if (!peerRecord.peerId.equals(peerId)) {
++            this.log('signing key did not match peer id in the peer record - signer: %p record: %p', peerId, peerRecord.peerId);
++            return false;
++        }
+         let peer;
+         try {
+             peer = await this.get(peerId, options);
+diff --git a/src/index.ts b/src/index.ts
+index a0af60a84a41318bfcff1402415e5e84e4bc11ad..f6704f86f7b5280c485412973e1102b8342b2ff4 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -183,6 +183,12 @@ class PersistentPeerStore implements PeerStore {
+     }
+ 
+     const peerRecord = PeerRecord.createFromProtobuf(envelope.payload)
++
++    if (!peerRecord.peerId.equals(peerId)) {
++      this.log('signing key did not match peer id in the peer record - signer: %p record: %p', peerId, peerRecord.peerId)
++      return false
++    }
++
+     let peer: Peer | undefined
+ 
+     try {
