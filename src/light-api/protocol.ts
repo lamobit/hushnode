@@ -54,6 +54,26 @@ export type LightMerkleProof = {
   root: string;
 };
 
+export type LightTxidTransaction = {
+  railgunTxid: string;
+  hash: string;
+  txid: string;
+  commitments: string[];
+  nullifiers: string[];
+  boundParamsHash: string;
+  blockNumber: number;
+  utxoTreeIn: number;
+  utxoTreeOut: number;
+  utxoBatchStartPositionOut: number;
+  unshield: boolean;
+};
+
+export type LightTxidData = {
+  transaction: LightTxidTransaction;
+  proof: LightMerkleProof;
+  txidIndex: number;
+};
+
 export type BaseLightTreeSource = {
   getLatestTreeAndIndex(): Promise<{ tree: number; index: number }>;
   getTreeLength(tree: number): Promise<number>;
@@ -139,6 +159,11 @@ export type LightIndexSource = {
     txidVersion: TXIDVersion,
   ): Promise<number | undefined>;
   tree(network: NetworkName, txidVersion: TXIDVersion): LightTreeSource;
+  txid?: (
+    network: NetworkName,
+    txidVersion: TXIDVersion,
+    railgunTxid: string,
+  ) => Promise<LightTxidData | null>;
   provider(network: NetworkName): LightRpcProvider;
 };
 
@@ -174,6 +199,28 @@ export type ChainSyncIndexingSource = {
       txidVersion: TXIDVersion,
       chain: Chain,
     ): BaseLightTreeSource;
+    getTXIDMerkletree(
+      txidVersion: TXIDVersion,
+      chain: Chain,
+    ): {
+      getRailgunTxidCurrentMerkletreeData(railgunTxid: string): Promise<{
+        railgunTransaction: {
+          railgunTxid: string;
+          hash: string;
+          txid: string;
+          commitments: string[];
+          nullifiers: string[];
+          boundParamsHash: string;
+          blockNumber: number;
+          utxoTreeIn: number;
+          utxoTreeOut: number;
+          utxoBatchStartPositionOut: number;
+          unshield?: unknown;
+        };
+        currentMerkleProofForTree: LightMerkleProof;
+        currentTxidIndexForTree: number;
+      }>;
+    };
     lastSyncedBlock(
       network: NetworkName,
       txidVersion: TXIDVersion,

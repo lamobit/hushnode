@@ -19,6 +19,7 @@ spending keys, mnemonics, and signatures stay on the phone.
 | `GET` | `/trees/:tree/notes?start=&limit=&network=&txidVersion=` | Full commitment objects in a range; at most 256 per request |
 | `GET` | `/trees/:tree/nullifiers?after=&limit=&network=&txidVersion=` | On-chain nullifiers; cursor pagination, at most 2000 per request |
 | `GET` | `/trees/:tree/proof/:leaf?network=&txidVersion=` | 16-level Poseidon Merkle proof |
+| `GET` | `/txids/:railgunTxid?network=&txidVersion=` | Indexed Railgun transaction plus its current txid Merkle proof |
 | `GET` | `/fees?network=` | Shield / unshield / NFT fees of the RAILGUN proxy contract |
 | `GET` | `/prices?network=&currency=` | Fiat prices for allowlisted tokens |
 | `GET` | `/anchor?network=&txidVersion=&tree=&root=` | Verify a tree root is anchored via the contract `rootHistory` |
@@ -45,15 +46,15 @@ spending keys, mnemonics, and signatures stay on the phone.
   `null` before initial sync, and clients must handle that. `retryAttempt` and `lastCompletedAt`
   show sync progress; `engine.scanning` only reports whether a scan runs now; `currencies` lists the
   `/prices` currencies (nodes that omit it are treated as usd/cny/eur/jpy).
-- `notes` defaults to `limit=128`, max `256`. The response is `{ tree, start, leaves, notes, next }`;
-  each note is a full public commitment plus its absolute leaf index `index`. The server only reads
-  a range: it does not filter, decrypt, or infer the recipient.
-- `nullifiers` defaults to `limit=512`, max `2000`. `after` is the previous page's last nullifier;
-  the response is `{ tree, nullifiers, next }`. `next` is the last nullifier only when more may
-  exist, else `null`. Clients decide spent status from locally computed nullifiers.
-- `proof` returns a 16-level Poseidon Merkle witness; `leaf`, `elements`, `indices`, and `root` are
-  lowercase 32-byte hex without `0x`. A malformed index or depth other than 16 returns
-  `503 LIGHT_INDEX_UNAVAILABLE`; an incomplete witness is never passed through.
+- `notes` defaults to `limit=128`, max `256`; the response is `{ tree, start, leaves, notes, next }`.
+  Each note is a public commitment plus its leaf index `index`; the server never filters or decrypts.
+- `nullifiers` defaults to `limit=512`, max `2000`; `after` is the previous page's last nullifier.
+  `next` is set only when more may exist. Clients decide spent status from locally computed nullifiers.
+- `proof` returns a 16-level Poseidon witness with lowercase 32-byte hex (no `0x`) for `leaf`,
+  `elements`, `indices`, and `root`; malformed depth or indexes return `503 LIGHT_INDEX_UNAVAILABLE`.
+- `txids` returns the indexed Railgun transaction, its current txid-tree Merkle proof, and
+  `txidIndex`; `hash` is the txid leaf and `txid` is the Ethereum hash. It is `404
+  TXID_NOT_FOUND` until indexed, so clients should retry after confirmation.
 - `fees` reads `shieldFee()`, `unshieldFee()`, and `nftFee()` from the RAILGUN proxy and returns the
   raw contract integers (basis points) as strings, with no float conversion. Results are cached in
   memory for 60 seconds; an RPC failure returns `503 FEE_QUOTE_UNAVAILABLE`.
@@ -131,7 +132,7 @@ spending keys, mnemonics, and signatures stay on the phone.
 - The six `/evm/*` read endpoints share a per-IP sliding-window quota, 120/min by default
   (`LIGHT_EVM_RATE_PER_MINUTE` limited to 10-1200); over it returns `429 RATE_LIMITED`. `/relay`
   uses a separate quota. Quotas are in-process and reset on restart.
-- `/status`, `/trees/*`, `/fees`, and `/prices` share another per-IP window quota, 300/min by
+- `/status`, `/trees/*`, `/txids/*`, `/fees`, and `/prices` share another per-IP window quota, 300/min by
   default (`LIGHT_READ_RATE_PER_MINUTE` limited to 10-6000); over it returns `429 RATE_LIMITED`.
   `/anchor` and `/relay` keep their own quotas.
 - `relay` accepts only `{ network, rawTransaction }`: `network` must be loaded, and

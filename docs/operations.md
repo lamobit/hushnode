@@ -45,7 +45,7 @@ Configuration comes from environment variables or `.env` in the project root.
 | `LIGHT_API_ENABLED` | `true` | On by default for dedicated nodes; `false` makes all Light routes return 404 |
 | `LIGHT_CORS_ORIGINS` | Empty | Exact origins allowed for CORS, separated by commas or whitespace; `*` is not supported |
 | `LIGHT_EVM_RATE_PER_MINUTE` | `120` | Shared per-IP requests per minute for the six read-only `/evm/*` endpoints, limited to 10-1200 |
-| `LIGHT_READ_RATE_PER_MINUTE` | `300` | Shared per-IP requests per minute for `/status`, `/trees/*`, `/fees`, and `/prices`, limited to 10-6000 |
+| `LIGHT_READ_RATE_PER_MINUTE` | `300` | Shared per-IP requests per minute for `/status`, `/trees/*`, `/txids/*`, `/fees`, and `/prices`, limited to 10-6000 |
 | `LIGHT_ANCHOR_RATE_PER_MINUTE` | `60` | Per-IP requests per minute for `/anchor`, limited to 10-1200 |
 | `LIGHT_TRUST_PROXY_HOPS` | `0` | Trusted `X-Forwarded-For` proxy hops, limited to 0-16; set only behind a trusted proxy |
 | `LIGHT_EVM_EXTRA_TARGETS_ETHEREUM` | Empty | Read-only contract addresses added beyond the built-in Ethereum allowlist; at most 128 |
@@ -185,7 +185,7 @@ each job is about 1.6x slower. Therefore:
 - `/status` fields `ready`, `state`, `retryAttempt`, and `lastCompletedAt`
   reflect real initial-sync state; `engine.running` and `engine.scanning`
   reflect current engine and scan activity.
-- `/trees`, notes, nullifiers, proof, and `/anchor` are available only after
+- `/trees`, notes, nullifiers, proof, txid proofs, and `/anchor` are available only after
   that network completes its initial sync; otherwise they return
   `503 LIGHT_INDEX_SYNCING`. `/fees`, `/prices`, and `/evm/*` do not require a
   fully ready tree, but still require the network to be loaded.

@@ -116,6 +116,35 @@ export const createChainSyncLightSource = (
           chainFor(networkFor(network)),
         ) as unknown as RealUtxoTreeSource,
     ),
+  txid: async (network, txidVersion, railgunTxid) => {
+    try {
+      const tree = chainSync
+        .getEngine()
+        .getTXIDMerkletree(txidVersion, chainFor(networkFor(network)));
+      const data = await tree.getRailgunTxidCurrentMerkletreeData(railgunTxid);
+      const transaction = data.railgunTransaction;
+      return {
+        transaction: {
+          railgunTxid: transaction.railgunTxid,
+          hash: transaction.hash,
+          txid: transaction.txid,
+          commitments: transaction.commitments,
+          nullifiers: transaction.nullifiers,
+          boundParamsHash: transaction.boundParamsHash,
+          blockNumber: transaction.blockNumber,
+          utxoTreeIn: transaction.utxoTreeIn,
+          utxoTreeOut: transaction.utxoTreeOut,
+          utxoBatchStartPositionOut:
+            transaction.utxoBatchStartPositionOut,
+          unshield: transaction.unshield != null,
+        },
+        proof: data.currentMerkleProofForTree,
+        txidIndex: data.currentTxidIndexForTree,
+      };
+    } catch {
+      return null;
+    }
+  },
   provider: (network) => {
     const provider = chainSync.getEngine().provider(network);
     return {

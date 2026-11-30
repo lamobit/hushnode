@@ -7,6 +7,7 @@ import {
   normalizeTreeRoot,
   normalizeTreeLength,
   readLightIndex,
+  requireReadySource,
   requireReadyTree,
 } from "../index-source.js";
 import {
@@ -254,6 +255,88 @@ export const registerTreeRoutes = (
         tree: treeNumber,
         leaf,
         proof,
+      });
+    }),
+  );
+
+  router.get(
+    "/txids/:railgunTxid",
+    asyncRoute(async (request, response, signal) => {
+      throwIfAborted(signal);
+      const network = parseNetwork(request.query.network);
+      const txidVersion = parseTxidVersion(request.query.txidVersion);
+      const raw = request.params.railgunTxid?.trim() ?? "";
+      const railgunTxid = raw.replace(/^0x/i, "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(railgunTxid)) {
+        throw new LightApiError(
+          400,
+          "INVALID_REQUEST",
+          "railgunTxid must be a 32-byte hex string.",
+        );
+      }
+      const source = requireReadySource(options, network);
+      if (!source.txid) {
+        throw new LightApiError(
+          503,
+          "TXID_INDEX_UNAVAILABLE",
+          "This index does not expose Railgun txid proofs.",
+        );
+      }
+      const data = await readLightIndex(() =>
+        source.txid!(network, txidVersion, `0x${railgunTxid}`),
+      );
+      throwIfAborted(signal);
+      if (!data) {
+        throw new LightApiError(
+          404,
+          "TXID_NOT_FOUND",
+          `Railgun txid ${railgunTxid} is not indexed yet.`,
+        );
+      }
+      const transaction = data.transaction;
+      if (
+        transaction.railgunTxid.replace(/^0x/i, "").toLowerCase() !==
+          railgunTxid ||
+        !Array.isArray(transaction.commitments) ||
+        !Array.isArray(transaction.nullifiers) ||
+        !Number.isSafeInteger(transaction.blockNumber) ||
+        transaction.blockNumber < 0 ||
+        !Number.isSafeInteger(transaction.utxoTreeIn) ||
+        transaction.utxoTreeIn < 0 ||
+        !Number.isSafeInteger(transaction.utxoTreeOut) ||
+        transaction.utxoTreeOut < 0 ||
+        !Number.isSafeInteger(transaction.utxoBatchStartPositionOut) ||
+        transaction.utxoBatchStartPositionOut < 0 ||
+        !Number.isSafeInteger(data.txidIndex) ||
+        data.txidIndex < 0
+      ) {
+        throw new LightApiError(
+          503,
+          "TXID_INDEX_UNAVAILABLE",
+          "The light index returned an invalid Railgun txid record.",
+        );
+      }
+      response.json({
+        network: publicNetwork(network),
+        txidVersion,
+        railgunTxid: `0x${railgunTxid}`,
+        hash: normalizeTreeRoot(transaction.hash),
+        txid: normalizeTreeRoot(transaction.txid),
+        commitments: transaction.commitments.map((value) =>
+          normalizeTreeRoot(value),
+        ),
+        nullifiers: transaction.nullifiers.map((value) =>
+          normalizeTreeRoot(value),
+        ),
+        boundParamsHash: normalizeTreeRoot(transaction.boundParamsHash),
+        blockNumber: transaction.blockNumber,
+        utxoTreeIn: transaction.utxoTreeIn,
+        utxoTreeOut: transaction.utxoTreeOut,
+        utxoBatchStartPositionOut:
+          transaction.utxoBatchStartPositionOut,
+        unshield: transaction.unshield,
+        proof: normalizeMerkleProof(data.proof),
+        txidIndex: data.txidIndex,
       });
     }),
   );

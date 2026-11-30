@@ -279,6 +279,28 @@ const fakeSource = (
         (txidVersion === TXIDVersion.V3_PoseidonMerkle ? 77_777 : 12_345);
     },
     tree: () => tree,
+    txid: async (_network, _txidVersion, railgunTxid) => ({
+      transaction: {
+        railgunTxid,
+        hash: hash(0x1200),
+        txid: hash(0x1201),
+        commitments: [hash(0x1202), hash(0x1203)],
+        nullifiers: [hash(0x1204)],
+        boundParamsHash: hash(0x1205),
+        blockNumber: 12_345,
+        utxoTreeIn: 2,
+        utxoTreeOut: 2,
+        utxoBatchStartPositionOut: 9,
+        unshield: false,
+      },
+      proof: {
+        leaf: hash(0x1200),
+        elements: Array.from({ length: 16 }, (_, level) => hash(level)),
+        indices: hash(7),
+        root: hash(0x1206),
+      },
+      txidIndex: 123,
+    }),
     provider: () => provider,
   };
 };
@@ -1041,6 +1063,71 @@ test("proof values are normalized and malformed proofs fail closed", async () =>
     assert.equal(
       ((await response.json()) as { code: string }).code,
       "LIGHT_INDEX_UNAVAILABLE",
+    );
+  });
+});
+
+test("txid proofs expose the live Railgun transaction anchor", async () => {
+  const source = fakeSource();
+  const txid = hash(0x1200);
+  await withServer(source, async (base) => {
+    const response = await fetch(
+      `${base}/txids/${txid}?${query}`,
+    );
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      railgunTxid: string;
+      commitments: string[];
+      proof: { leaf: string; elements: string[]; root: string };
+      txidIndex: number;
+      utxoBatchStartPositionOut: number;
+    };
+    assert.equal(body.railgunTxid, `0x${txid}`);
+    assert.deepEqual(body.commitments, [hash(0x1202), hash(0x1203)]);
+    assert.equal(body.proof.elements.length, 16);
+    assert.equal(body.proof.leaf, hash(0x1200));
+    assert.equal(body.txidIndex, 123);
+    assert.equal(body.utxoBatchStartPositionOut, 9);
+  });
+
+  source.txid = async () => null;
+  await withServer(source, async (base) => {
+    const missing = await fetch(`${base}/txids/${hash(0xdead)}?${query}`);
+    assert.equal(missing.status, 404);
+    assert.equal(
+      ((await missing.json()) as { code: string }).code,
+      "TXID_NOT_FOUND",
+    );
+    const malformed = await fetch(`${base}/txids/not-hex?${query}`);
+    assert.equal(malformed.status, 400);
+    assert.equal(
+      ((await malformed.json()) as { code: string }).code,
+      "INVALID_REQUEST",
+    );
+  });
+
+  const unsupported = fakeSource();
+  delete unsupported.txid;
+  await withServer(unsupported, async (base) => {
+    const response = await fetch(`${base}/txids/${hash(0x1200)}?${query}`);
+    assert.equal(response.status, 503);
+    assert.equal(
+      ((await response.json()) as { code: string }).code,
+      "TXID_INDEX_UNAVAILABLE",
+    );
+  });
+
+  const validTxid = fakeSource().txid!;
+  source.txid = async (network, txidVersion, railgunTxid) => {
+    const data = await validTxid(network, txidVersion, railgunTxid);
+    return data ? { ...data, txidIndex: -1 } : null;
+  };
+  await withServer(source, async (base) => {
+    const response = await fetch(`${base}/txids/${hash(0x1200)}?${query}`);
+    assert.equal(response.status, 503);
+    assert.equal(
+      ((await response.json()) as { code: string }).code,
+      "TXID_INDEX_UNAVAILABLE",
     );
   });
 });

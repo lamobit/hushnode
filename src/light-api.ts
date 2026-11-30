@@ -37,6 +37,8 @@ export type {
   LightIndexSource,
   LightMerkleProof,
   LightRpcProvider,
+  LightTxidData,
+  LightTxidTransaction,
   LightTransactionReceipt,
   LightTreeSource,
   RealUtxoTreeSource,
@@ -195,7 +197,7 @@ export const createLightApiRouter = (options: LightApiOptions): Router => {
     readRate,
     "Too many light index requests; try again later.",
   );
-  for (const path of ["/status", "/trees", "/fees", "/prices"]) {
+  for (const path of ["/status", "/trees", "/txids", "/fees", "/prices"]) {
     router.use(path, readLimit);
   }
 

@@ -345,6 +345,10 @@ export class RailgunEngine {
     return getEngine().getUTXOMerkletree(txidVersion, chain);
   }
 
+  getTXIDMerkletree(txidVersion: TXIDVersion, chain: Chain) {
+    return getEngine().getTXIDMerkletree(txidVersion, chain);
+  }
+
   async stop(): Promise<void> {
     if (this.stopping) return this.stopping;
     const starting = this.starting;
