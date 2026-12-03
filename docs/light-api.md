@@ -219,26 +219,26 @@ A successful start returns `202 { "jobId": "…" }`. `GET /scan/:jobId` returns:
   slot for cold scans. Results are kept 120 seconds, at most 32 jobs / 32 MiB.
 - An unchanged chain head reuses the previous result; lowering the decryption batch from 1600 to
   200 reduced `/trees` p95 during scans from about 484 ms to about 59 ms.
-- When the same wallet (same shareable viewing key, network, format, birthday, and `includeSpent`)
-  already has a running job, a duplicate `POST /scan` returns the original `jobId`, so clients can
-  keep polling after a restart without consuming a new slot.
-- If the network has not completed its initial sync, `POST /scan` returns
-  `503 LIGHT_INDEX_SYNCING` immediately without creating a queued job or slot; wait for `/readyz`
-  or `/status` to report ready.
+- A `POST /scan` reuses an existing job for the same wallet (network, format, `includeSpent`, and
+  viewing key) when it covers the requested `fromBlock`: a queued/running job that starts at or
+  before the request and reaches the admitted head, or a completed job whose `nextFromBlock` covers
+  both the request and the current head. The response is `202` with the original `jobId`.
+- The per-IP scan-start quota (`LIGHT_SCAN_RATE_PER_MINUTE`) is charged only when a new job is
+  created; merged requests and invalid bodies do not consume it.
+- If the network is still in its initial sync, `POST /scan` returns `503 LIGHT_INDEX_SYNCING`
+  immediately without creating a job or slot; wait for `/readyz` or `/status` to report ready.
 - `DELETE /scan/:jobId` cancels a running job; for a completed job it deletes the result and a
-  later GET returns 404. Cancellation and timeout take effect at SDK batch boundaries; unfinished
-  background work keeps occupying its slot.
+  later GET returns 404. Clients should DELETE after importing notes (success or failure) so the
+  slot and memory are released without waiting for `LIGHT_SCAN_TTL_SECONDS`. Cancellation takes
+  effect at SDK batch boundaries; unfinished background work still holds its slot.
 - If a client disconnects before receiving `202`, HushNode immediately cancels the new job and
   clears the viewing key, leaving no server-only orphan scan.
-- Scan wallets write only to an independent store, not the public engine; the disk bucket stores
-  the wallet DB (notes and `treeScannedHeights`) so restarts can resume. At most 4 sessions x
-  32 MiB; buckets default to 7 days and 64 buckets / 512 MiB; closing only releases handles, while
-  expiry, corruption, or quota deletes the bucket. The cache holds decrypted notes, so use a
-  private directory and full-disk encryption; ordinary deletion is not a secure erase.
-- Privacy: once enabled, HushNode can see every private transfer, balance, and note for that
-  account, but never has the spending private key and cannot sign or spend. Enable it only on a
-  self-hosted or explicitly trusted node; local decryption and scanning on the phone stays the
-  default.
+- Scan wallets use an independent store, not the public engine; the disk bucket keeps the wallet DB
+  (notes and `treeScannedHeights`) so restarts can resume. Limits are 4 sessions x 32 MiB, 7-day
+  buckets, 64 buckets / 512 MiB; the cache holds decrypted notes, so use a private, encrypted
+  directory. Ordinary deletion is not a secure erase.
+- Privacy: once enabled, HushNode can see an account's private transfers, balances, and notes, but
+  never the spending private key. Use it only on a self-hosted or explicitly trusted node.
 - Errors: `403 SCAN_DISABLED`, `401 SCAN_UNAUTHORIZED`, `400 INVALID_SHAREABLE_VIEWING_KEY`,
   `429 SCAN_BUSY`, `429 RATE_LIMITED`, `404 SCAN_NOT_FOUND`, `503 LIGHT_INDEX_SYNCING`. Error
   bodies never contain a viewing key, token, or plaintext note.

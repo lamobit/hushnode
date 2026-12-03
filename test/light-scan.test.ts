@@ -666,6 +666,164 @@ test("returns the running job for a repeated scan of the same wallet", async () 
   }
 });
 
+const SCAN_FROM = 56_109_900;
+const SCAN_HEAD = 56_110_000;
+
+test("merges a request covered by a running job without charging admission", async () => {
+  const releases: Array<(result: RemoteScanResult) => void> = [];
+  let admitted = 0;
+  let runs = 0;
+  const service = new RemoteScanService({
+    enabled: true,
+    token: TOKEN,
+    runner: async () => {
+      runs += 1;
+      return await new Promise<RemoteScanResult>((resolve) => {
+        releases.push(resolve);
+      });
+    },
+    maxJobs: 2,
+  });
+  const input = {
+    network: NetworkName.Arbitrum,
+    txidVersion: TXIDVersion.V2_PoseidonMerkle,
+    shareableViewingKey: SHAREABLE_KEY,
+  };
+  try {
+    const first = service.start(
+      { ...input, fromBlock: SCAN_FROM },
+      { headBlock: SCAN_HEAD, admit: () => (admitted += 1) },
+    );
+    const merged = service.start(
+      { ...input, fromBlock: SCAN_FROM + 50 },
+      { headBlock: SCAN_HEAD, admit: () => (admitted += 1) },
+    );
+    assert.equal(merged, first);
+    assert.equal(runs, 1);
+    assert.equal(admitted, 1);
+
+    const distinct = service.start(
+      {
+        ...input,
+        fromBlock: SCAN_FROM + 50,
+        shareableViewingKey: SHAREABLE_KEY_2,
+      },
+      { headBlock: SCAN_HEAD, admit: () => (admitted += 1) },
+    );
+    assert.notEqual(distinct, first);
+    assert.equal(runs, 2);
+    assert.equal(admitted, 2);
+
+    for (const release of releases) {
+      release({ notes: [], nextFromBlock: SCAN_HEAD });
+    }
+    await waitForDone(service, first);
+    await waitForDone(service, distinct);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("does not merge a request that predates a running job", async () => {
+  const releases: Array<(result: RemoteScanResult) => void> = [];
+  const service = new RemoteScanService({
+    enabled: true,
+    token: TOKEN,
+    runner: async () => {
+      return await new Promise<RemoteScanResult>((resolve) => {
+        releases.push(resolve);
+      });
+    },
+    maxJobs: 2,
+  });
+  const input = {
+    network: NetworkName.Arbitrum,
+    txidVersion: TXIDVersion.V2_PoseidonMerkle,
+    shareableViewingKey: SHAREABLE_KEY,
+  };
+  try {
+    const later = service.start(
+      { ...input, fromBlock: SCAN_FROM + 100 },
+      { headBlock: SCAN_HEAD },
+    );
+    const earlier = service.start(
+      { ...input, fromBlock: SCAN_FROM },
+      { headBlock: SCAN_HEAD },
+    );
+    assert.notEqual(earlier, later);
+
+    for (const release of releases) {
+      release({ notes: [], nextFromBlock: SCAN_HEAD });
+    }
+    await waitForDone(service, earlier);
+    await waitForDone(service, later);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("reuses a completed job that covers the requested cursor", async () => {
+  let runs = 0;
+  const service = new RemoteScanService({
+    enabled: true,
+    token: TOKEN,
+    runner: async () => {
+      runs += 1;
+      return { notes: [], nextFromBlock: SCAN_HEAD };
+    },
+  });
+  const input = {
+    network: NetworkName.Arbitrum,
+    txidVersion: TXIDVersion.V2_PoseidonMerkle,
+    shareableViewingKey: SHAREABLE_KEY,
+  };
+  try {
+    const first = service.start(
+      { ...input, fromBlock: SCAN_FROM },
+      { headBlock: SCAN_HEAD },
+    );
+    await waitForDone(service, first);
+
+    const merged = service.start(
+      { ...input, fromBlock: SCAN_FROM + 50 },
+      { headBlock: SCAN_HEAD },
+    );
+    assert.equal(merged, first);
+    assert.equal(runs, 1);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("does not reuse a completed job once the chain head advances", async () => {
+  const service = new RemoteScanService({
+    enabled: true,
+    token: TOKEN,
+    runner: async () => ({ notes: [], nextFromBlock: SCAN_HEAD }),
+  });
+  const input = {
+    network: NetworkName.Arbitrum,
+    txidVersion: TXIDVersion.V2_PoseidonMerkle,
+    shareableViewingKey: SHAREABLE_KEY,
+  };
+  try {
+    const first = service.start(
+      { ...input, fromBlock: SCAN_FROM },
+      { headBlock: SCAN_HEAD },
+    );
+    await waitForDone(service, first);
+
+    const fresh = service.start(
+      { ...input, fromBlock: SCAN_FROM + 50 },
+      { headBlock: SCAN_HEAD + 100 },
+    );
+    assert.notEqual(fresh, first);
+    await waitForDone(service, fresh);
+  } finally {
+    await service.stop();
+  }
+});
+
 test("reserves capacity for a queued cold scan", async () => {
   const releases: Array<{
     key: string;

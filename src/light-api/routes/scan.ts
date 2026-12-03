@@ -1,5 +1,8 @@
 import type { RequestHandler, Router } from "express";
-import type { NetworkName } from "@railgun-community/shared-models";
+import type {
+  NetworkName,
+  TXIDVersion,
+} from "@railgun-community/shared-models";
 import { throwIfAborted } from "../../abort.js";
 import type { RemoteScanService } from "../../light-scan.js";
 import { createLogger } from "../../logger.js";
@@ -29,14 +32,10 @@ const requireScan = (
 
 const authorizeScan = (
   scan: RemoteScanService | undefined,
-  enforceStartRate = false,
 ): RequestHandler => (request, _response, next) => {
   try {
     const service = requireScan(scan);
     service.authorize(request.headers.authorization);
-    if (enforceStartRate) {
-      service.enforceStartRate(clientBucketKey(request));
-    }
     next();
   } catch (error) {
     next(error);
@@ -66,10 +65,14 @@ export const registerScanRoutes = (
   scan: RemoteScanService | undefined,
   bodyParser: RequestHandler,
   isNetworkReady?: (network: NetworkName) => boolean,
+  latestSyncedBlock?: (
+    network: NetworkName,
+    txidVersion: TXIDVersion,
+  ) => Promise<number | undefined>,
 ): void => {
   router.post(
     "/scan",
-    authorizeScan(scan, true),
+    authorizeScan(scan),
     bodyParser,
     asyncRoute(async (request, response, signal) => {
       throwIfAborted(signal);
@@ -103,13 +106,26 @@ export const registerScanRoutes = (
           "The indexer is still syncing this network; retry after it is ready.",
         );
       }
-      const jobId = service.start({
-        network,
-        txidVersion,
-        shareableViewingKey: record.shareableViewingKey,
-        fromBlock,
-        includeSpent: record.includeSpent !== false,
-      });
+      const headBlock = latestSyncedBlock
+        ? await latestSyncedBlock(network, txidVersion).catch(
+            () => undefined,
+          )
+        : undefined;
+      throwIfAborted(signal);
+      const jobId = service.start(
+        {
+          network,
+          txidVersion,
+          shareableViewingKey: record.shareableViewingKey,
+          fromBlock,
+          includeSpent: record.includeSpent !== false,
+        },
+        {
+          ...(headBlock !== undefined ? { headBlock } : {}),
+          admit: () =>
+            service.enforceStartRate(clientBucketKey(request)),
+        },
+      );
       signal.addEventListener(
         "abort",
         () => service.cancelIfPresent(jobId),

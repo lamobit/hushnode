@@ -61,7 +61,7 @@ Configuration comes from environment variables or `.env` in the project root.
 | `LIGHT_SCAN_MAX_JOBS` | `1` | Concurrent remote scans, limited to 1-4; extra requests queue (up to 8); values >= 2 reserve one slot for cold scans |
 | `LIGHT_SCAN_TTL_SECONDS` | `120` | Seconds to retain completed or failed results, limited to 60-3600 |
 | `LIGHT_SCAN_TIMEOUT_SECONDS` | `900` | Per-scan timeout in seconds, limited to 60-3600 |
-| `LIGHT_SCAN_RATE_PER_MINUTE` | `6` | Per-IP scan starts per minute, limited to 1-120 |
+| `LIGHT_SCAN_RATE_PER_MINUTE` | `6` | Per-IP new scan jobs per minute, limited to 1-120; requests merged into an existing covered job are not charged |
 | `LIGHT_SCAN_MAX_NOTES` | `5000` | Notes returned per scan, limited to 100-20000 |
 | `LIGHT_SCAN_CACHE_DIR` | `<data dir>/scan` | Root of the resumable scan cache, bucketed by viewing-key digest |
 | `LIGHT_SCAN_CACHE_TTL_SECONDS` | `604800` | Bucket idle expiry in seconds, limited to 0-31536000; 0 means memory only |
@@ -168,9 +168,13 @@ each job is about 1.6x slower. Therefore:
   noticeably.
 - A cold scan takes about 80 s; a cache hit for the same wallet takes about 2 s;
   when the chain head has not advanced, the previous result is reused
-  directly. Improving cache hits (`LIGHT_SCAN_CACHE_TTL_SECONDS`,
-  `LIGHT_SCAN_CACHE_MAX_BUCKETS`) is usually more effective than raising
-  concurrency.
+  directly. A request for the same wallet whose `fromBlock` is already covered
+  by a queued, running, or completed job returns that job instead of starting a
+  new one, so refreshes no longer consume scan slots or the per-IP start quota.
+  Clients should still DELETE the job after importing the results so completed
+  entries release capacity before `LIGHT_SCAN_TTL_SECONDS` expires. Improving
+  cache hits (`LIGHT_SCAN_CACHE_TTL_SECONDS`, `LIGHT_SCAN_CACHE_MAX_BUCKETS`)
+  is usually more effective than raising concurrency.
 - To scale horizontally, each process must use its own data directory (LevelDB
   holds a process lock) and sit behind a queue or load balancer; never share one
   `HUSH_NODE_DATA_DIR` across processes.

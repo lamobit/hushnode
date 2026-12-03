@@ -19,6 +19,7 @@ import {
 } from "../src/light-api.js";
 import type { IndexReadiness } from "../src/index-readiness.js";
 import { RemoteScanService } from "../src/light-scan.js";
+import type { RemoteScanResult } from "../src/railgun/scan-result.js";
 import { networkFor } from "../src/networks.js";
 import type {
   PublicActivityItem,
@@ -2670,6 +2671,14 @@ const SHAREABLE_KEY =
   "a4" +
   Buffer.from("spub", "utf8").toString("hex") +
   msgpackStr8("22".repeat(32));
+const SHAREABLE_KEY_2 =
+  "82" +
+  "a5" +
+  Buffer.from("vpriv", "utf8").toString("hex") +
+  msgpackStr8("33".repeat(32)) +
+  "a4" +
+  Buffer.from("spub", "utf8").toString("hex") +
+  msgpackStr8("44".repeat(32));
 
 const scanBody = (overrides: Record<string, unknown> = {}) => ({
   network: "arbitrum",
@@ -2864,6 +2873,81 @@ test("remote scan starts, polls, and cancels", async () => {
         "done",
       );
     }, { scan });
+  } finally {
+    await scan.stop();
+  }
+});
+
+test("scan start quota is charged only when a new job is created", async () => {
+  const releases: Array<(result: RemoteScanResult) => void> = [];
+  const scan = new RemoteScanService({
+    enabled: true,
+    token: SCAN_TOKEN,
+    ratePerMinute: 1,
+    runner: async () => {
+      return await new Promise<RemoteScanResult>((resolve) => {
+        releases.push(resolve);
+      });
+    },
+  });
+  const auth = { Authorization: `Bearer ${SCAN_TOKEN}` };
+  const postScan = (
+    base: string,
+    overrides: Record<string, unknown> = {},
+  ): Promise<Response> =>
+    fetch(`${base}/scan`, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify(
+        scanBody({ fromBlock: 56_109_900, ...overrides }),
+      ),
+    });
+  try {
+    await withServer(
+      fakeSource(undefined, { lastSyncedBlock: 56_110_000 }),
+      async (base) => {
+        const invalid = await postScan(base, { fromBlock: -1 });
+        assert.equal(invalid.status, 400);
+
+        const first = await postScan(base);
+        assert.equal(first.status, 202);
+        const { jobId } = (await first.json()) as { jobId: string };
+
+        const mergedRunning = await postScan(base, {
+          fromBlock: 56_109_950,
+        });
+        assert.equal(mergedRunning.status, 202);
+        assert.deepEqual(await mergedRunning.json(), { jobId });
+
+        releases[0]!({ notes: [], nextFromBlock: 56_110_000 });
+        let status: string | undefined;
+        for (let index = 0; index < 100; index += 1) {
+          const polled = await fetch(`${base}/scan/${jobId}`, {
+            headers: auth,
+          });
+          status = ((await polled.json()) as { status: string }).status;
+          if (status === "done") break;
+          await delay(10);
+        }
+        assert.equal(status, "done");
+
+        const mergedDone = await postScan(base, {
+          fromBlock: 56_109_960,
+        });
+        assert.equal(mergedDone.status, 202);
+        assert.deepEqual(await mergedDone.json(), { jobId });
+
+        const limited = await postScan(base, {
+          shareableViewingKey: SHAREABLE_KEY_2,
+        });
+        assert.equal(limited.status, 429);
+        assert.equal(
+          ((await limited.json()) as { code: string }).code,
+          "RATE_LIMITED",
+        );
+      },
+      { scan },
+    );
   } finally {
     await scan.stop();
   }

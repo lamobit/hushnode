@@ -212,6 +212,16 @@ export const createLightApiRouter = (options: LightApiOptions): Router => {
     options.scan,
     context.scanJsonBody,
     options.isNetworkReady,
+    async (network, txidVersion) => {
+      try {
+        return await options.source?.lastSyncedBlock(
+          network,
+          txidVersion,
+        );
+      } catch {
+        return undefined;
+      }
+    },
   );
 
   router.use(lightNotFoundHandler);

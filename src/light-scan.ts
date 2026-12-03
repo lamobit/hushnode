@@ -115,6 +115,17 @@ export type RemoteScanJobView = {
 type JobRecord = {
   id: string;
   input: RemoteScanInput;
+  /**
+   * Digest of the canonical viewing key. The raw key is cleared once the job
+   * finishes, but completed results can still be matched to the same wallet.
+   */
+  shareableKeyDigest: string;
+  /**
+   * Fully synced chain head when the job was admitted. A job that started
+   * before the requested cursor cannot satisfy a later request, even if it is
+   * still running.
+   */
+  targetBlock?: number;
   lane: "warm" | "cold";
   status: RemoteScanJobView["status"];
   stage: RemoteScanProgress["stage"];
@@ -902,7 +913,10 @@ export class RemoteScanService {
     shareableViewingKey: string;
     fromBlock?: number;
     includeSpent?: boolean;
-  }): string {
+  }, options: {
+    headBlock?: number;
+    admit?: () => void;
+  } = {}): string {
     if (!this.enabled) {
       throw new ScanApiError(
         403,
@@ -918,6 +932,9 @@ export class RemoteScanService {
       );
     }
     const shareable = parseShareableViewingKey(input.shareableViewingKey);
+    const shareableKeyDigest = createHash("sha256")
+      .update(shareable.canonical)
+      .digest("hex");
     const fromBlock = Math.max(
       railgunDeploymentBlock(input.network),
       input.fromBlock ?? 0,
@@ -938,18 +955,17 @@ export class RemoteScanService {
         "Remote scanner is stopping.",
       );
     }
-    for (const job of this.jobs.values()) {
-      if (
-        (job.status === "running" || job.status === "queued") &&
-        job.input.network === input.network &&
-        job.input.txidVersion === input.txidVersion &&
-        job.input.shareableViewingKey === shareable.canonical &&
-        job.input.fromBlock === fromBlock &&
-        job.input.includeSpent === includeSpent
-      ) {
-        return job.id;
-      }
-    }
+    const reusable = this.findReusableJob(
+      {
+        network: input.network,
+        txidVersion: input.txidVersion,
+        shareableKeyDigest,
+        fromBlock,
+        includeSpent,
+      },
+      options.headBlock,
+    );
+    if (reusable) return reusable;
     const normalizedInput: RemoteScanInput = {
       network: input.network,
       txidVersion: input.txidVersion,
@@ -972,11 +988,13 @@ export class RemoteScanService {
         "Remote scan queue is full; wait or delete completed results.",
       );
     }
+    options.admit?.();
     const id = randomBytes(16).toString("hex");
     const createdAt = this.now();
     const job: JobRecord = {
       id,
       input: normalizedInput,
+      shareableKeyDigest,
       lane,
       status: "queued",
       stage: "queued",
@@ -985,6 +1003,11 @@ export class RemoteScanService {
       resultBytes: 0,
       truncated: false,
       nextFromBlock: null,
+      ...(options.headBlock !== undefined &&
+      Number.isSafeInteger(options.headBlock) &&
+      options.headBlock >= fromBlock
+        ? { targetBlock: options.headBlock }
+        : {}),
       createdAt,
       updatedAt: createdAt,
       controller: new AbortController(),
@@ -992,6 +1015,49 @@ export class RemoteScanService {
     this.jobs.set(id, job);
     this.schedule(job);
     return id;
+  }
+
+  private findReusableJob(
+    input: {
+      network: NetworkName;
+      txidVersion: TXIDVersion;
+      shareableKeyDigest: string;
+      fromBlock: number;
+      includeSpent: boolean;
+    },
+    headBlock: number | undefined,
+  ): string | undefined {
+    for (const job of this.jobs.values()) {
+      if (
+        job.input.network !== input.network ||
+        job.input.txidVersion !== input.txidVersion ||
+        job.shareableKeyDigest !== input.shareableKeyDigest ||
+        job.input.includeSpent !== input.includeSpent
+      ) {
+        continue;
+      }
+      if (job.status === "done") {
+        if (
+          headBlock === undefined ||
+          job.nextFromBlock === null ||
+          job.input.fromBlock > input.fromBlock ||
+          job.nextFromBlock < input.fromBlock ||
+          job.nextFromBlock < headBlock
+        ) {
+          continue;
+        }
+        return job.id;
+      }
+      if (job.status !== "running" && job.status !== "queued") continue;
+      if (job.input.fromBlock > input.fromBlock) continue;
+      if (job.targetBlock === undefined) {
+        if (job.input.fromBlock !== input.fromBlock) continue;
+      } else if (job.targetBlock < input.fromBlock) {
+        continue;
+      }
+      return job.id;
+    }
+    return undefined;
   }
 
   status(jobId: string): RemoteScanJobView {
