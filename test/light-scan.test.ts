@@ -824,6 +824,112 @@ test("does not reuse a completed job once the chain head advances", async () => 
   }
 });
 
+test("a refresh that continues from the last completed cursor skips admission", async () => {
+  let admitted = 0;
+  const service = new RemoteScanService({
+    enabled: true,
+    token: TOKEN,
+    runner: async () => ({ notes: [], nextFromBlock: SCAN_HEAD }),
+  });
+  const input = {
+    network: NetworkName.Arbitrum,
+    txidVersion: TXIDVersion.V2_PoseidonMerkle,
+    shareableViewingKey: SHAREABLE_KEY,
+  };
+  try {
+    const first = service.start(
+      { ...input, fromBlock: SCAN_FROM },
+      { headBlock: SCAN_HEAD, admit: () => (admitted += 1) },
+    );
+    assert.equal(admitted, 1);
+    await waitForDone(service, first);
+
+    // The client deletes the imported job, so a refresh starts a new job from
+    // the covered head. That continuation must not consume the start quota.
+    service.cancel(first);
+    const refresh = service.start(
+      { ...input, fromBlock: SCAN_HEAD },
+      { headBlock: SCAN_HEAD + 5, admit: () => (admitted += 1) },
+    );
+    assert.notEqual(refresh, first);
+    assert.equal(admitted, 1);
+    await waitForDone(service, refresh);
+
+    const full = service.start(
+      { ...input, fromBlock: SCAN_FROM },
+      { headBlock: SCAN_HEAD + 5, admit: () => (admitted += 1) },
+    );
+    assert.equal(admitted, 2);
+    await waitForDone(service, full);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("a continuation stops being free after the refresh window", async () => {
+  let now = 1_000_000;
+  const service = new RemoteScanService({
+    enabled: true,
+    token: TOKEN,
+    runner: async () => ({ notes: [], nextFromBlock: SCAN_HEAD }),
+    now: () => now,
+  });
+  const input = {
+    network: NetworkName.Arbitrum,
+    txidVersion: TXIDVersion.V2_PoseidonMerkle,
+    shareableViewingKey: SHAREABLE_KEY,
+  };
+  try {
+    let admitted = 0;
+    const first = service.start(
+      { ...input, fromBlock: SCAN_FROM },
+      { headBlock: SCAN_HEAD, admit: () => (admitted += 1) },
+    );
+    await waitForDone(service, first);
+    service.cancel(first);
+
+    now += 10 * 60_000 + 1;
+    service.start(
+      { ...input, fromBlock: SCAN_HEAD },
+      { headBlock: SCAN_HEAD + 5, admit: () => (admitted += 1) },
+    );
+    assert.equal(admitted, 2);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("a continuation with a large head delta is still charged", async () => {
+  let admitted = 0;
+  const service = new RemoteScanService({
+    enabled: true,
+    token: TOKEN,
+    runner: async () => ({ notes: [], nextFromBlock: SCAN_HEAD }),
+  });
+  const input = {
+    network: NetworkName.Arbitrum,
+    txidVersion: TXIDVersion.V2_PoseidonMerkle,
+    shareableViewingKey: SHAREABLE_KEY,
+  };
+  try {
+    const first = service.start(
+      { ...input, fromBlock: SCAN_FROM },
+      { headBlock: SCAN_HEAD, admit: () => (admitted += 1) },
+    );
+    await waitForDone(service, first);
+    service.cancel(first);
+
+    const later = service.start(
+      { ...input, fromBlock: SCAN_HEAD },
+      { headBlock: SCAN_HEAD + 5_000, admit: () => (admitted += 1) },
+    );
+    assert.equal(admitted, 2);
+    await waitForDone(service, later);
+  } finally {
+    await service.stop();
+  }
+});
+
 test("reserves capacity for a queued cold scan", async () => {
   const releases: Array<{
     key: string;

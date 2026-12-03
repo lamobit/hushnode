@@ -61,7 +61,7 @@ Configuration comes from environment variables or `.env` in the project root.
 | `LIGHT_SCAN_MAX_JOBS` | `1` | Concurrent remote scans, limited to 1-4; extra requests queue (up to 8); values >= 2 reserve one slot for cold scans |
 | `LIGHT_SCAN_TTL_SECONDS` | `120` | Seconds to retain completed or failed results, limited to 60-3600 |
 | `LIGHT_SCAN_TIMEOUT_SECONDS` | `900` | Per-scan timeout in seconds, limited to 60-3600 |
-| `LIGHT_SCAN_RATE_PER_MINUTE` | `6` | Per-IP new scan jobs per minute, limited to 1-120; requests merged into an existing covered job are not charged |
+| `LIGHT_SCAN_RATE_PER_MINUTE` | `6` | Per-IP new scan jobs per minute, limited to 1-120; merged requests and short refreshes continuing a recent scan are not charged |
 | `LIGHT_SCAN_MAX_NOTES` | `5000` | Notes returned per scan, limited to 100-20000 |
 | `LIGHT_SCAN_CACHE_DIR` | `<data dir>/scan` | Root of the resumable scan cache, bucketed by viewing-key digest |
 | `LIGHT_SCAN_CACHE_TTL_SECONDS` | `604800` | Bucket idle expiry in seconds, limited to 0-31536000; 0 means memory only |
@@ -171,6 +171,10 @@ each job is about 1.6x slower. Therefore:
   directly. A request for the same wallet whose `fromBlock` is already covered
   by a queued, running, or completed job returns that job instead of starting a
   new one, so refreshes no longer consume scan slots or the per-IP start quota.
+  A refresh that resumes from a scan completed in the last 10 minutes, with
+  fewer than 1000 blocks of head advance ahead of it, also skips the per-IP
+  start quota even after the client deletes the imported job; a full rescan or
+  a long-offline catch-up is still charged.
   Clients should still DELETE the job after importing the results so completed
   entries release capacity before `LIGHT_SCAN_TTL_SECONDS` expires. Improving
   cache hits (`LIGHT_SCAN_CACHE_TTL_SECONDS`, `LIGHT_SCAN_CACHE_MAX_BUCKETS`)
@@ -263,3 +267,6 @@ started returns `503 LIGHT_INDEX_UNAVAILABLE`, an unloaded network returns
 - `429 SCAN_BUSY`: the queue is full (8 waiting) or the job table reached 32;
   clear completed results first, then consider raising
   `LIGHT_SCAN_MAX_JOBS`. Merely having a scan running no longer returns 429.
+- `429 RATE_LIMITED`: the per-IP scan-start quota is exhausted. A short
+  continuation of a recent scan is exempt; for a full rescan wait for the
+  60-second window or raise `LIGHT_SCAN_RATE_PER_MINUTE`.

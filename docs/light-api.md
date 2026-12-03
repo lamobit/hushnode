@@ -224,7 +224,7 @@ A successful start returns `202 { "jobId": "…" }`. `GET /scan/:jobId` returns:
   before the request and reaches the admitted head, or a completed job whose `nextFromBlock` covers
   both the request and the current head. The response is `202` with the original `jobId`.
 - The per-IP scan-start quota (`LIGHT_SCAN_RATE_PER_MINUTE`) is charged only when a new job is
-  created; merged requests and invalid bodies do not consume it.
+  created; merged requests, invalid bodies, and a short continuation of a recent scan do not.
 - If the network is still in its initial sync, `POST /scan` returns `503 LIGHT_INDEX_SYNCING`
   immediately without creating a job or slot; wait for `/readyz` or `/status` to report ready.
 - `DELETE /scan/:jobId` cancels a running job; for a completed job it deletes the result and a

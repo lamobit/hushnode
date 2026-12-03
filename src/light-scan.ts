@@ -42,6 +42,9 @@ const FAST_RESULT_TOTAL_BYTES = 32 * 1024 * 1024;
 const DEFAULT_MAX_NOTES = 5_000;
 const DEFAULT_RATE_PER_MINUTE = 6;
 const RATE_WINDOW_MS = 60_000;
+const REFRESH_CONTINUATION_WINDOW_MS = 10 * 60_000;
+const REFRESH_CONTINUATION_MAX_BLOCKS = 1_000;
+const MAX_RECENT_CURSORS = 64;
 const CLEANUP_INTERVAL_MS = 30_000;
 const MAX_ERROR_LENGTH = 300;
 export const MAX_REMOTE_SCAN_TREES = 4_096;
@@ -157,6 +160,20 @@ type RemoteScanServiceOptions = {
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value));
+
+const recentCursorKey = (
+  input: Pick<
+    RemoteScanInput,
+    "network" | "txidVersion" | "includeSpent"
+  >,
+  shareableKeyDigest: string,
+): string =>
+  [
+    input.network,
+    input.txidVersion,
+    input.includeSpent ? "spent" : "unspent",
+    shareableKeyDigest,
+  ].join(":");
 
 export const walletTreeScanComplete = (
   details: {
@@ -814,6 +831,10 @@ export class RemoteScanService {
   private readonly jobs = new Map<string, JobRecord>();
   private readonly startRate: SlidingWindowRateLimiter;
   private readonly pending = new Set<Promise<void>>();
+  private readonly recentCursors = new Map<
+    string,
+    { head: number; at: number }
+  >();
   private readonly warmQueue: string[] = [];
   private readonly coldQueue: string[] = [];
   private readonly coldSlots: number;
@@ -966,6 +987,26 @@ export class RemoteScanService {
       options.headBlock,
     );
     if (reusable) return reusable;
+    // A client that refreshes right after importing a scan resumes from the
+    // head that scan covered. The remaining delta is tiny, so do not charge
+    // the start quota for it; a full rescan or a new wallet still does.
+    const recentCursor = this.recentCursors.get(
+      recentCursorKey(
+        {
+          network: input.network,
+          txidVersion: input.txidVersion,
+          includeSpent,
+        },
+        shareableKeyDigest,
+      ),
+    );
+    const continuation =
+      recentCursor !== undefined &&
+      this.now() - recentCursor.at <= REFRESH_CONTINUATION_WINDOW_MS &&
+      fromBlock >= recentCursor.head &&
+      options.headBlock !== undefined &&
+      options.headBlock >= fromBlock &&
+      options.headBlock - fromBlock <= REFRESH_CONTINUATION_MAX_BLOCKS;
     const normalizedInput: RemoteScanInput = {
       network: input.network,
       txidVersion: input.txidVersion,
@@ -988,7 +1029,7 @@ export class RemoteScanService {
         "Remote scan queue is full; wait or delete completed results.",
       );
     }
-    options.admit?.();
+    if (!continuation) options.admit?.();
     const id = randomBytes(16).toString("hex");
     const createdAt = this.now();
     const job: JobRecord = {
@@ -1138,6 +1179,7 @@ export class RemoteScanService {
     this.jobs.clear();
     this.pending.clear();
     this.startRate.clear();
+    this.recentCursors.clear();
     this.retainedResultBytes = 0;
     const cleanupFailures: Error[] = [];
     if (!drained) {
@@ -1364,6 +1406,7 @@ export class RemoteScanService {
       job.progress = 1;
       job.status = "done";
       job.updatedAt = this.now();
+      this.rememberRecentCursor(job);
       log.info(`scan ${shortId} complete with ${job.notes.length} note(s)`);
     } catch (error) {
       if (job.status !== "running") return;
@@ -1391,6 +1434,26 @@ export class RemoteScanService {
         this.releaseResult(job);
         this.jobs.delete(id);
       }
+    }
+    for (const [key, cursor] of this.recentCursors) {
+      if (now - cursor.at > REFRESH_CONTINUATION_WINDOW_MS) {
+        this.recentCursors.delete(key);
+      }
+    }
+  }
+
+  private rememberRecentCursor(job: JobRecord): void {
+    if (job.nextFromBlock === null) return;
+    const key = recentCursorKey(job.input, job.shareableKeyDigest);
+    this.recentCursors.delete(key);
+    this.recentCursors.set(key, {
+      head: job.nextFromBlock,
+      at: this.now(),
+    });
+    while (this.recentCursors.size > MAX_RECENT_CURSORS) {
+      const oldest = this.recentCursors.keys().next().value;
+      if (oldest === undefined) break;
+      this.recentCursors.delete(oldest);
     }
   }
 }
